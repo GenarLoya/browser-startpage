@@ -17,10 +17,12 @@ import { FolderTree } from './components/FolderTree'
 import { BookmarkGrid } from './components/BookmarkGrid'
 import { BookmarkEditor } from './components/BookmarkEditor'
 import { BookmarkPanel } from './components/BookmarkPanel'
+import { BrandEditor } from './components/BrandEditor'
 import { Clock } from './components/Clock'
 import { Button } from './components/ui/button'
 import { useTree } from './hooks/useTree'
 import { useDarkMode } from './hooks/useDarkMode'
+import { useBrand } from './hooks/useBrand'
 import { findBookmark, findFolder, searchLocal } from './lib/tree'
 import type { Bookmark, NodeId } from './lib/types'
 
@@ -29,10 +31,12 @@ const DROP_ROOT = 'drop:root'
 function App() {
   const tree = useTree()
   const { theme, toggle } = useDarkMode()
+  const { brand, updateBrand, resetBrand } = useBrand()
   const [openBookmarkId, setOpenBookmarkId] = useState<string | null>(null)
   const [selectedFolderId, setSelectedFolderId] = useState<NodeId | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [createModalOpen, setCreateModalOpen] = useState(false)
+  const [brandEditorOpen, setBrandEditorOpen] = useState(false)
   const [activeDragId, setActiveDragId] = useState<string | null>(null)
 
   const editorBookmark: Bookmark | null = useMemo(
@@ -144,12 +148,25 @@ function App() {
       <div className="h-screen overflow-hidden bg-background text-foreground flex flex-col">
         <header className="sticky top-0 z-20 border-b bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/60">
           <div className="flex w-full items-center gap-4 py-3">
-            <div className="flex items-center gap-2 shrink-0 pl-4">
-              <span className="inline-block size-6 rounded bg-primary text-primary-foreground grid place-items-center text-xs font-bold">
-                ★
-              </span>
-              <span className="font-semibold hidden sm:inline">Startpage</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setBrandEditorOpen(true)}
+              className="group flex items-center gap-2 shrink-0 pl-4 rounded-md pr-2 -ml-2 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background transition-colors"
+              aria-label="Edit brand"
+            >
+              {brand.logoUrl ? (
+                <img
+                  src={brand.logoUrl}
+                  alt=""
+                  className="size-6 rounded object-cover bg-primary"
+                />
+              ) : (
+                <span className="inline-block size-6 rounded bg-primary text-primary-foreground grid place-items-center text-xs font-bold">
+                  {brand.icon}
+                </span>
+              )}
+              <span className="font-semibold hidden sm:inline">{brand.label}</span>
+            </button>
             <div className="flex-1 min-w-0 max-w-2xl">
               <Omnibox onClick={() => setPaletteOpen(true)} />
             </div>
@@ -231,6 +248,13 @@ function App() {
           defaultFolderId={selectedFolderId}
           folders={tree.state.folders}
           onCreate={tree.addBookmark}
+        />
+        <BrandEditor
+          open={brandEditorOpen}
+          onOpenChange={setBrandEditorOpen}
+          brand={brand}
+          onSave={updateBrand}
+          onReset={resetBrand}
         />
       </div>
     </DndContext>

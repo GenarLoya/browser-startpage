@@ -1,0 +1,153 @@
+name: release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump version
+    runs-on: ubuntu-latest
+    outputs:
+      bumped: ${{ steps.bump.outputs.bumped }}
+      version: ${{ steps.bump.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check for releasable commits
+        id: check
+        run: |
+          if [ -z "${{ github.event.head_commit.id }}" ]; then
+            echo "releaseable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          RANGE=${LAST_TAG:-HEAD~1}..HEAD
+          RELEASABLE=$(git log "$RANGE" --pretty=%s | grep -E "^(feat|fix|perf|refactor|revert)(\([^)]+\))?!?: .+" || true)
+          if [ -z "$RELEASABLE" ]; then
+            echo "releaseable=false" >> "$GITHUB_OUTPUT"
+            echo "No releasable commits since $LAST_TAG — skipping bump."
+          else
+            echo "releaseable=true" >> "$GITHUB_OUTPUT"
+            echo "Releasable commits detected."
+          fi
+
+      - name: Bump version
+        id: bump
+        if: steps.check.outputs.releaseable == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          CURRENT=$(node -p "require('./package.json').version")
+          echo "Current version: $CURRENT"
+          pnpm bumpp --push=false --commit=false --tag=false --no-verify
+          NEW=$(node -p "require('./package.json').version")
+          echo "New version: $NEW"
+          if [ "$CURRENT" = "$NEW" ]; then
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+            echo "No version change — skipping release."
+            exit 0
+          fi
+          echo "bumped=true" >> "$GITHUB_OUTPUT"
+          echo "version=$NEW" >> "$GITHUB_OUTPUT"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add package.json pnpm-lock.yaml
+          git commit -m "chore(release): v$NEW [skip ci]"
+          git tag "v$NEW"
+          git push origin "v$NEW"
+          git push origin HEAD:main
+
+  release:
+    name: Build & publish release
+    needs: bump
+    if: needs.bump.outputs.bumped == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build single-file bundle
+        run: pnpm build
+
+      - name: Verify single-file output
+        run: |
+          if [ ! -f dist/index.html ]; then
+            echo "dist/index.html not found" >&2
+            exit 1
+          fi
+          HTML_COUNT=$(find dist -maxdepth 1 -name "*.html" | wc -l)
+          echo "dist/index.html size: $(du -h dist/index.html | cut -f1)"
+
+      - name: Generate release notes
+        id: notes
+        run: |
+          LAST_TAG=$(git describe --tags --abbrev=0^ --exclude "$(git describe --tags --abbrev=0)" 2>/dev/null || echo "")
+          RANGE=${LAST_TAG:-HEAD~1}..HEAD
+          {
+            echo "## What's changed"
+            echo ""
+            git log "$RANGE" --pretty=format:"- %s (%h)" | grep -vE "^- chore\(release\):|- chore:" || echo "- No conventional commits in this range."
+            echo ""
+            echo ""
+            echo "## Asset"
+            echo ""
+            echo "- \`index.html\` (single-file build — open directly in a browser)."
+          } > release_notes.md
+          cat release_notes.md
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.bump.outputs.version }}
+          name: v${{ needs.bump.outputs.version }}
+          body_path: release_notes.md
+          files: |
+            dist/index.html
+          fail_on_unmatched_files: true
+          generate_release_notes: false
