@@ -44,20 +44,24 @@ jobs:
       - name: Check for releasable commits
         id: check
         run: |
-          if [ -z "${{ github.event.head_commit.id }}" ]; then
-            echo "releaseable=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           RANGE=${LAST_TAG:-HEAD~1}..HEAD
-          RELEASABLE=$(git log "$RANGE" --pretty=%s | grep -E "^(feat|fix|perf|refactor|revert)(\([^)]+\))?!?: .+" || true)
+          RELEASABLE=$(git log "$RANGE" --pretty=%B | grep -E "^(feat|fix|perf|refactor|revert)(\([^)]+\))?!?: " || true)
+          BREAKING=$(git log "$RANGE" --pretty=%B | grep -E "BREAKING CHANGE:" || true)
           if [ -z "$RELEASABLE" ]; then
             echo "releaseable=false" >> "$GITHUB_OUTPUT"
             echo "No releasable commits since $LAST_TAG — skipping bump."
-          else
-            echo "releaseable=true" >> "$GITHUB_OUTPUT"
-            echo "Releasable commits detected."
+            exit 0
           fi
+          BUMP="patch"
+          if [ -n "$BREAKING" ] || echo "$RELEASABLE" | grep -qE "^[a-z]+(\([^)]+\))?!:"; then
+            BUMP="major"
+          elif echo "$RELEASABLE" | grep -qE "^feat(\([^)]+\))?:" ; then
+            BUMP="minor"
+          fi
+          echo "releaseable=true" >> "$GITHUB_OUTPUT"
+          echo "bump=$BUMP" >> "$GITHUB_OUTPUT"
+          echo "Detected bump type: $BUMP (range: $RANGE)"
 
       - name: Bump version
         id: bump
@@ -66,24 +70,21 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
+          BUMP="${{ steps.check.outputs.bump }}"
           CURRENT=$(node -p "require('./package.json').version")
           echo "Current version: $CURRENT"
-          pnpm bumpp --push=false --commit=false --tag=false --no-verify
-          NEW=$(node -p "require('./package.json').version")
+          echo "Bump type: $BUMP"
+          NEW=$(npm version "$BUMP" --no-git-tag-version)
           echo "New version: $NEW"
-          if [ "$CURRENT" = "$NEW" ]; then
-            echo "bumped=false" >> "$GITHUB_OUTPUT"
-            echo "No version change — skipping release."
-            exit 0
-          fi
+          NEW_VERSION="${NEW#v}"
           echo "bumped=true" >> "$GITHUB_OUTPUT"
-          echo "version=$NEW" >> "$GITHUB_OUTPUT"
+          echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add package.json pnpm-lock.yaml
-          git commit -m "chore(release): v$NEW [skip ci]"
-          git tag "v$NEW"
-          git push origin "v$NEW"
+          git commit -m "chore(release): v$NEW_VERSION [skip ci]"
+          git tag "v$NEW_VERSION"
+          git push origin "v$NEW_VERSION"
           git push origin HEAD:main
 
   release:
